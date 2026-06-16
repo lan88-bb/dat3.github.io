@@ -1,0 +1,999 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>SwipeJob MVP Prototype</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        body {
+            font-family: 'Inter', 'PingFang SC', sans-serif;
+            background-color: #EAE5DB;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .app-bg { background-color: #F6F3EE; }
+        .accent-bg { background-color: #D2FF00; }
+        .accent-border { border-color: #D2FF00; }
+        .accent-text { color: #111111; }
+        
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+        .card-container {
+            position: relative;
+            height: 100%;
+            width: 100%;
+            perspective: 1000px;
+        }
+        .swipe-card {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            cursor: grab;
+            transition: transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275), opacity 0.2s;
+            transform-origin: center bottom;
+            touch-action: none;
+        }
+        .swipe-card:active { cursor: grabbing; }
+        
+        .flash-overlay {
+            position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            border-radius: 16px;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.15s ease;
+            z-index: 30;
+        }
+
+        /* Filter panel slide-down */
+        .filter-panel {
+            overflow: hidden;
+            max-height: 0;
+            transition: max-height 0.3s ease, opacity 0.3s ease;
+            opacity: 0;
+        }
+        .filter-panel.open {
+            max-height: 300px;
+            opacity: 1;
+        }
+
+        /* Bottom sheet for address picker */
+        .bottom-sheet {
+            position: absolute;
+            inset-x-0;
+            bottom: 0;
+            background: #F6F3EE;
+            border-radius: 24px 24px 0 0;
+            z-index: 45;
+            transform: translateY(100%);
+            transition: transform 0.3s ease;
+            padding: 0 16px 24px;
+        }
+        .bottom-sheet.open {
+            transform: translateY(0);
+        }
+        .sheet-handle {
+            width: 40px; height: 4px;
+            background: #ccc; border-radius: 99px;
+            margin: 12px auto 16px;
+        }
+
+        /* Resume modal full screen */
+        #resume-modal {
+            position: absolute;
+            inset: 0;
+            background: #F6F3EE;
+            z-index: 60;
+            overflow-y: auto;
+            transform: translateY(100%);
+            transition: transform 0.35s cubic-bezier(0.32,0.72,0,1);
+        }
+        #resume-modal.open {
+            transform: translateY(0);
+        }
+    </style>
+</head>
+<body class="flex justify-center items-center min-h-screen p-0 sm:p-4">
+    <div class="relative w-full max-w-md h-screen sm:h-[844px] app-bg sm:rounded-[40px] shadow-2xl flex flex-col overflow-hidden border border-neutral-300/50">
+        
+        <!-- Status bar -->
+        <div class="px-6 pt-3 pb-2 flex justify-between items-center text-xs font-semibold text-neutral-800 shrink-0 select-none">
+            <span id="current-time">09:41</span>
+            <div class="flex items-center space-x-1.5">
+                <i data-lucide="signal" class="w-3.5 h-3.5"></i>
+                <i data-lucide="wifi" class="w-3.5 h-3.5"></i>
+                <i data-lucide="battery" class="w-4 h-4"></i>
+            </div>
+        </div>
+
+        <!-- Match popup -->
+        <div id="match-popup" class="absolute inset-0 bg-black/80 z-50 flex flex-col justify-center items-center px-8 hidden">
+            <div class="accent-bg text-black px-4 py-1 text-xs font-bold tracking-widest rounded-full mb-2 animate-bounce">BOOM! DOUBLE MATCH</div>
+            <h2 class="text-white text-3xl font-extrabold text-center mb-6">信号双向对接成功!</h2>
+            <p class="text-neutral-400 text-sm text-center mb-8">HR 已经将您加入意向清单，且您也对该职位发出了感兴趣信号。</p>
+            <div class="flex space-x-4 w-full">
+                <button onclick="closeMatchPopup()" class="flex-1 py-3 border border-neutral-600 rounded-xl text-white text-sm font-medium">继续翻卡</button>
+                <button onclick="goToChatFromMatch()" class="flex-1 py-3 accent-bg text-black rounded-xl text-sm font-bold flex items-center justify-center gap-2">
+                    <i data-lucide="message-square" class="w-4 h-4"></i> 立即沟通
+                </button>
+            </div>
+        </div>
+
+        <!-- Address picker bottom sheet -->
+        <div id="address-sheet" class="absolute inset-x-0 bottom-0 bg-[#F6F3EE] rounded-t-3xl z-45 translate-y-full transition-transform duration-300 pb-8 shadow-2xl" style="z-index:45">
+            <div class="sheet-handle"></div>
+            <div class="px-5">
+                <h3 class="font-bold text-base text-neutral-900 mb-1">设置通勤起点</h3>
+                <p class="text-xs text-neutral-500 mb-4">系统将优先展示该地址附近的职位</p>
+                <div class="relative mb-3">
+                    <i data-lucide="search" class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-400"></i>
+                    <input type="text" id="address-input" placeholder="搜索小区、地铁站或写字楼..." 
+                        class="w-full bg-white border border-neutral-200 rounded-xl pl-9 pr-4 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-black">
+                </div>
+                <!-- Quick options -->
+                <div class="space-y-2 mb-4">
+                    <button onclick="selectAddress('当前位置')" class="w-full flex items-center gap-3 p-3 bg-white rounded-xl border border-neutral-200 hover:border-black transition-colors text-left">
+                        <span class="w-8 h-8 rounded-lg bg-[#D2FF00] flex items-center justify-center shrink-0"><i data-lucide="navigation" class="w-4 h-4 text-black"></i></span>
+                        <div><div class="text-sm font-semibold text-neutral-800">使用当前位置</div><div class="text-xs text-neutral-500">自动获取 GPS 定位</div></div>
+                    </button>
+                    <button onclick="selectAddress('上海市徐汇区漕河泾开发区')" class="w-full flex items-center gap-3 p-3 bg-white rounded-xl border border-neutral-200 hover:border-black transition-colors text-left">
+                        <span class="w-8 h-8 rounded-lg bg-neutral-100 flex items-center justify-center shrink-0"><i data-lucide="home" class="w-4 h-4 text-neutral-500"></i></span>
+                        <div><div class="text-sm font-semibold text-neutral-800">家 · 漕河泾开发区</div><div class="text-xs text-neutral-500">上海市徐汇区</div></div>
+                    </button>
+                    <button onclick="selectAddress('上海市黄浦区新天地')" class="w-full flex items-center gap-3 p-3 bg-white rounded-xl border border-neutral-200 hover:border-black transition-colors text-left">
+                        <span class="w-8 h-8 rounded-lg bg-neutral-100 flex items-center justify-center shrink-0"><i data-lucide="map-pin" class="w-4 h-4 text-neutral-500"></i></span>
+                        <div><div class="text-sm font-semibold text-neutral-800">新天地</div><div class="text-xs text-neutral-500">上海市黄浦区</div></div>
+                    </button>
+                </div>
+                <!-- Radius -->
+                <div class="bg-white rounded-xl p-3 border border-neutral-200">
+                    <div class="flex justify-between items-center mb-2">
+                        <span class="text-xs text-neutral-600 font-medium">最大通勤时间</span>
+                        <span class="text-xs font-bold text-black" id="commute-range-val">45 分钟</span>
+                    </div>
+                    <input type="range" min="15" max="90" value="45" step="5"
+                        oninput="document.getElementById('commute-range-val').innerText = this.value + ' 分钟'"
+                        class="w-full accent-black h-1 bg-neutral-200 rounded-lg appearance-none cursor-pointer">
+                    <div class="flex justify-between text-[10px] text-neutral-400 mt-1"><span>15分</span><span>90分</span></div>
+                </div>
+                <button onclick="confirmAddress()" class="w-full mt-4 py-3 bg-black text-white font-bold rounded-xl text-sm flex items-center justify-center gap-2">
+                    <i data-lucide="check" class="w-4 h-4 text-[#D2FF00]"></i> 确认并开始匹配
+                </button>
+            </div>
+        </div>
+        <div id="address-sheet-overlay" class="absolute inset-0 bg-black/30 z-40 hidden" onclick="closeAddressSheet()"></div>
+
+        <!-- Main content -->
+        <div id="main-content" class="flex-1 overflow-hidden relative flex flex-col">
+            
+            <!-- FEED VIEW -->
+            <div id="view-feed" class="flex-1 flex flex-col overflow-hidden px-4 pb-4">
+                <!-- Mode tabs -->
+                <div class="flex items-center space-x-2 my-3 select-none shrink-0 overflow-x-auto no-scrollbar">
+                    <button onclick="switchFilter('nearby')" id="filter-nearby" class="px-3.5 py-1.5 rounded-full text-xs font-bold bg-black text-white flex items-center gap-1 transition-all shrink-0">
+                        <i data-lucide="map-pin" class="w-3 h-3"></i> Nearby 通勤
+                    </button>
+                    <button onclick="switchFilter('industry')" id="filter-industry" class="px-3.5 py-1.5 rounded-full text-xs font-medium bg-white text-neutral-600 border border-neutral-200 flex items-center gap-1 transition-all shrink-0">
+                        <i data-lucide="briefcase" class="w-3 h-3"></i> Industry 行业
+                    </button>
+                    <button onclick="switchFilter('score')" id="filter-score" class="px-3.5 py-1.5 rounded-full text-xs font-medium bg-white text-neutral-600 border border-neutral-200 flex items-center gap-1 transition-all shrink-0">
+                        <i data-lucide="sparkles" class="w-3 h-3"></i> AI 匹配
+                    </button>
+                </div>
+
+                <!-- Nearby sub-panel -->
+                <div id="panel-nearby" class="filter-panel open mb-2">
+                    <div class="bg-white rounded-2xl border border-neutral-200 p-3 space-y-2">
+                        <button onclick="openAddressSheet()" class="w-full flex items-center gap-2.5 p-2.5 rounded-xl bg-neutral-50 border border-neutral-200 hover:border-black transition-colors text-left">
+                            <i data-lucide="map-pin" class="w-4 h-4 text-neutral-500 shrink-0"></i>
+                            <div class="flex-1 min-w-0">
+                                <div class="text-xs text-neutral-400">通勤起点</div>
+                                <div class="text-sm font-semibold text-neutral-800 truncate" id="selected-address-label">漕河泾开发区（点击更改）</div>
+                            </div>
+                            <i data-lucide="chevron-right" class="w-4 h-4 text-neutral-400 shrink-0"></i>
+                        </button>
+                        <div class="flex items-center justify-between px-1">
+                            <span class="text-xs text-neutral-500">最大通勤时间</span>
+                            <span class="text-xs font-bold text-black" id="feed-commute-val">45 分钟</span>
+                        </div>
+                        <input type="range" min="15" max="90" value="45" step="5"
+                            oninput="document.getElementById('feed-commute-val').innerText = this.value + ' 分钟'"
+                            class="w-full accent-black h-1 bg-neutral-200 rounded-lg appearance-none cursor-pointer">
+                    </div>
+                </div>
+
+                <!-- Industry sub-panel -->
+                <div id="panel-industry" class="filter-panel mb-2">
+                    <div class="bg-white rounded-2xl border border-neutral-200 p-3 space-y-3">
+                        <div>
+                            <div class="text-xs font-semibold text-neutral-500 mb-2">行业类型</div>
+                            <div class="flex flex-wrap gap-1.5" id="industry-chips">
+                                <button onclick="toggleIndustry(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-black text-white border border-black transition-all">全部</button>
+                                <button onclick="toggleIndustry(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 border border-neutral-200 transition-all">互联网</button>
+                                <button onclick="toggleIndustry(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 border border-neutral-200 transition-all">游戏</button>
+                                <button onclick="toggleIndustry(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 border border-neutral-200 transition-all">金融</button>
+                                <button onclick="toggleIndustry(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 border border-neutral-200 transition-all">消费品</button>
+                                <button onclick="toggleIndustry(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 border border-neutral-200 transition-all">教育</button>
+                                <button onclick="toggleIndustry(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 border border-neutral-200 transition-all">医疗健康</button>
+                                <button onclick="toggleIndustry(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 border border-neutral-200 transition-all">新能源</button>
+                            </div>
+                        </div>
+                        <div class="border-t border-neutral-100 pt-2">
+                            <div class="text-xs font-semibold text-neutral-500 mb-2">工作类型</div>
+                            <div class="flex flex-wrap gap-1.5" id="jobtype-chips">
+                                <button onclick="toggleJobType(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-black text-white border border-black transition-all">全部</button>
+                                <button onclick="toggleJobType(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 border border-neutral-200 transition-all">全职</button>
+                                <button onclick="toggleJobType(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 border border-neutral-200 transition-all">兼职</button>
+                                <button onclick="toggleJobType(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 border border-neutral-200 transition-all">实习</button>
+                                <button onclick="toggleJobType(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 border border-neutral-200 transition-all">双休</button>
+                                <button onclick="toggleJobType(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 border border-neutral-200 transition-all">调休</button>
+                                <button onclick="toggleJobType(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 border border-neutral-200 transition-all">远程</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- AI match sub-panel (empty, just placeholder label) -->
+                <div id="panel-score" class="filter-panel mb-2">
+                    <div class="bg-white rounded-2xl border border-neutral-200 p-3 flex items-center gap-2.5">
+                        <span class="w-8 h-8 rounded-lg accent-bg flex items-center justify-center shrink-0"><i data-lucide="sparkles" class="w-4 h-4 text-black"></i></span>
+                        <div>
+                            <div class="text-sm font-semibold text-neutral-800">AI 根据简历自动匹配</div>
+                            <div class="text-xs text-neutral-500">优先展示与你简历高度契合的岗位</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Deck -->
+                <div class="flex-1 relative mb-4">
+                    <div id="deck" class="card-container">
+                        <div id="empty-deck-state" class="absolute inset-0 flex flex-col justify-center items-center text-center p-6 hidden">
+                            <div class="w-16 h-16 rounded-full bg-white flex items-center justify-center shadow-sm mb-3">
+                                <i data-lucide="refresh-cw" class="w-6 h-6 text-neutral-400"></i>
+                            </div>
+                            <h3 class="text-neutral-800 font-semibold mb-1">附近的职位都刷完啦</h3>
+                            <p class="text-neutral-500 text-xs">调整筛选条件再试试看</p>
+                        </div>
+                    </div>
+                </div>
+                <!-- Action buttons -->
+                <div class="flex justify-center items-center space-x-6 pb-2 shrink-0 select-none">
+                    <button onclick="triggerSwipeAction('pass')" class="w-12 h-12 rounded-full bg-white shadow-md flex items-center justify-center border border-neutral-100 hover:scale-105 active:scale-95 transition-transform group">
+                        <i data-lucide="x" class="w-6 h-6 text-rose-500 group-hover:stroke-[3]"></i>
+                    </button>
+                    <button onclick="triggerSwipeAction('save')" class="w-10 h-10 rounded-full bg-white shadow-md flex items-center justify-center border border-neutral-100 hover:scale-105 active:scale-95 transition-transform group">
+                        <i data-lucide="bookmark" class="w-5 h-5 text-amber-500 group-hover:fill-amber-500"></i>
+                    </button>
+                    <button onclick="triggerSwipeAction('interested')" class="w-12 h-12 bg-black shadow-md flex items-center justify-center rounded-full border border-neutral-900 hover:scale-105 active:scale-95 transition-transform group">
+                        <i data-lucide="zap" class="w-6 h-6 text-[#D2FF00] fill-[#D2FF00]"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- MATCH VIEW -->
+            <div id="view-match" class="flex-1 flex flex-col overflow-hidden px-4 hidden">
+                <div class="my-3 flex space-x-1 bg-neutral-200/60 p-1 rounded-xl select-none shrink-0">
+                    <button onclick="switchMatchSubTab('hr')" id="subtab-hr" class="flex-1 py-2 text-xs font-bold rounded-lg bg-white shadow-sm transition-all text-center">HR 意向清单</button>
+                    <button onclick="switchMatchSubTab('active')" id="subtab-active" class="flex-1 py-2 text-xs font-medium text-neutral-600 rounded-lg transition-all text-center">双向匹配 (2)</button>
+                    <button onclick="switchMatchSubTab('pending')" id="subtab-pending" class="flex-1 py-2 text-xs font-medium text-neutral-600 rounded-lg transition-all text-center">单向等待</button>
+                </div>
+                <div id="match-sub-hr" class="flex-1 overflow-y-auto no-scrollbar pb-6 space-y-3">
+                    <div class="flex items-center justify-between text-xs text-neutral-500 font-medium px-1 select-none">
+                        <span>以下HR对你表达了兴趣（已隐藏敏感身份）</span>
+                        <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5 cursor-pointer"></i>
+                    </div>
+                    <div class="bg-white border border-neutral-200/70 p-4 rounded-2xl shadow-sm relative overflow-hidden">
+                        <div class="absolute top-0 right-0 accent-bg text-black text-[10px] font-bold px-3 py-1 rounded-bl-xl">94% 匹配度</div>
+                        <div class="flex items-center space-x-3 mb-3">
+                            <div class="w-12 h-12 rounded-full bg-neutral-900 flex items-center justify-center text-white font-mono text-xs relative overflow-hidden">
+                                <span class="blind-avatar-placeholder">??</span>
+                                <img class="blind-avatar w-full h-full object-cover hidden" src="https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=150&auto=format&fit=crop&q=60" alt="">
+                            </div>
+                            <div>
+                                <div class="font-bold text-sm flex items-center gap-1.5">
+                                    <span class="blind-name text-neutral-800">某独角兽芯片企业 · HRBP</span>
+                                </div>
+                                <div class="text-neutral-500 text-xs mt-0.5">寻找：高级前端 / 架构师</div>
+                            </div>
+                        </div>
+                        <div class="space-y-1.5 mb-4">
+                            <div class="text-xs text-neutral-600"><span class="font-semibold text-neutral-700">技术画像:</span> React / WebGL / Next.js / 团队重构经验</div>
+                            <div class="text-xs text-neutral-600"><span class="font-semibold text-neutral-700">核心背景:</span> 出海头部大厂 3年+ / 具有从0到1带队履历</div>
+                            <div class="text-xs text-neutral-600"><span class="font-semibold text-neutral-700">提供预期:</span> 25K - 35K · 班车直达 · 弹性工作</div>
+                        </div>
+                        <div class="flex space-x-2">
+                            <button onclick="revealBlindHR(this)" class="flex-1 py-2 bg-neutral-100 text-neutral-800 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 border border-neutral-200">
+                                <i data-lucide="lock" class="w-3.5 h-3.5"></i> 解锁完整资料
+                            </button>
+                            <button onclick="triggerDirectMatch('Senior Frontend Engineer')" class="flex-1 py-2 bg-black text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5">
+                                <i data-lucide="check" class="w-3.5 h-3.5 text-[#D2FF00]"></i> 接受反向勾搭
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                <div id="match-sub-active" class="flex-1 overflow-y-auto no-scrollbar pb-6 space-y-3 hidden">
+                    <div class="bg-white p-4 rounded-2xl border border-neutral-100 shadow-sm flex justify-between items-center">
+                        <div class="flex items-center space-x-3">
+                            <img class="w-12 h-12 rounded-xl object-cover" src="https://images.unsplash.com/photo-1549923746-c502d488b3ea?w=150&auto=format&fit=crop&q=60" alt="">
+                            <div>
+                                <h4 class="font-bold text-sm text-neutral-800">字节跳动 · 资深产品经理</h4>
+                                <p class="text-xs text-emerald-600 font-medium mt-0.5">双方已达成兴趣连接</p>
+                            </div>
+                        </div>
+                        <button onclick="openChatSession('字节跳动HR-Line')" class="p-2.5 bg-neutral-100 hover:bg-neutral-200 rounded-xl transition-colors">
+                            <i data-lucide="message-square" class="w-4 h-4 text-neutral-800"></i>
+                        </button>
+                    </div>
+                </div>
+                <div id="match-sub-pending" class="flex-1 overflow-y-auto no-scrollbar pb-6 text-center pt-12 hidden">
+                    <i data-lucide="hourglass" class="w-8 h-8 text-neutral-300 mx-auto mb-2 animate-pulse"></i>
+                    <p class="text-xs text-neutral-500">还有 3 个职位正在等待对方 HR 确认反馈</p>
+                </div>
+            </div>
+
+            <!-- SAVED VIEW — ① 收藏夹加行业/类型筛选 -->
+            <div id="view-saved" class="flex-1 flex flex-col overflow-hidden px-4 hidden">
+                <div class="flex items-center justify-between my-3 select-none shrink-0">
+                    <h2 class="text-lg font-bold text-neutral-900">收藏夹</h2>
+                    <div class="flex space-x-1 text-xs bg-white border border-neutral-200 rounded-lg p-0.5">
+                        <button onclick="switchSavedTab('job')" id="saved-tab-job" class="px-3 py-1 font-bold bg-neutral-100 rounded-md">职位</button>
+                        <button onclick="switchSavedTab('company')" id="saved-tab-company" class="px-3 py-1 text-neutral-500 rounded-md">企业</button>
+                    </div>
+                </div>
+
+                <!-- Saved filter row -->
+                <div class="mb-3 shrink-0 space-y-2">
+                    <!-- Industry filter -->
+                    <div class="overflow-x-auto no-scrollbar">
+                        <div class="flex gap-1.5 w-max">
+                            <button onclick="toggleSavedIndustry(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-black text-white border border-black transition-all shrink-0">全部行业</button>
+                            <button onclick="toggleSavedIndustry(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-white text-neutral-600 border border-neutral-200 transition-all shrink-0">互联网</button>
+                            <button onclick="toggleSavedIndustry(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-white text-neutral-600 border border-neutral-200 transition-all shrink-0">游戏</button>
+                            <button onclick="toggleSavedIndustry(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-white text-neutral-600 border border-neutral-200 transition-all shrink-0">金融</button>
+                            <button onclick="toggleSavedIndustry(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-white text-neutral-600 border border-neutral-200 transition-all shrink-0">消费品</button>
+                            <button onclick="toggleSavedIndustry(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-white text-neutral-600 border border-neutral-200 transition-all shrink-0">教育</button>
+                        </div>
+                    </div>
+                    <!-- Sort row -->
+                    <div class="flex items-center gap-2">
+                        <span class="text-xs text-neutral-400 shrink-0">排序：</span>
+                        <div class="flex gap-1.5">
+                            <button onclick="toggleSavedSort(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-black text-white border border-black transition-all">最新收藏</button>
+                            <button onclick="toggleSavedSort(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-white text-neutral-600 border border-neutral-200 transition-all">活跃度</button>
+                            <button onclick="toggleSavedSort(this)" class="px-2.5 py-1 rounded-full text-xs font-medium bg-white text-neutral-600 border border-neutral-200 transition-all">距离</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="saved-list-container" class="flex-1 overflow-y-auto no-scrollbar pb-6 space-y-3">
+                    <!-- Placeholder when empty -->
+                    <div id="saved-empty" class="text-center pt-12">
+                        <i data-lucide="bookmark" class="w-8 h-8 text-neutral-300 mx-auto mb-2"></i>
+                        <p class="text-xs text-neutral-500">上滑卡片可将职位加入收藏夹</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- CHAT VIEW -->
+            <div id="view-chat" class="flex-1 flex flex-col overflow-hidden hidden">
+                <div id="chat-list-view" class="flex-1 flex flex-col overflow-hidden px-4">
+                    <h2 class="text-lg font-bold text-neutral-900 my-3 select-none">消息沟通</h2>
+                    <div class="flex-1 overflow-y-auto no-scrollbar space-y-3">
+                        <div onclick="openChatSession('米哈游-招聘组')" class="bg-white p-4 rounded-2xl border border-neutral-100 shadow-sm flex items-center justify-between cursor-pointer hover:bg-neutral-50/50 transition-colors">
+                            <div class="flex items-center space-x-3 overflow-hidden">
+                                <div class="relative shrink-0">
+                                    <img class="w-12 h-12 rounded-xl object-cover" src="https://images.unsplash.com/photo-1516321318423-f06f85e504b3?w=150&auto=format&fit=crop&q=60" alt="">
+                                    <span class="absolute -top-1 -right-1 w-3.5 h-3.5 bg-rose-500 rounded-full border-2 border-white flex items-center justify-center text-[8px] text-white font-bold">1</span>
+                                </div>
+                                <div class="overflow-hidden">
+                                    <h4 class="font-bold text-sm text-neutral-800 truncate">米哈游 · 游戏海外运营</h4>
+                                    <p class="text-xs text-neutral-500 truncate mt-0.5">HR: 看到您的简历非常契合，请问这周二方便约一轮电话初试吗？</p>
+                                </div>
+                            </div>
+                            <div class="flex flex-col items-end shrink-0 pl-2">
+                                <span class="text-[10px] text-neutral-400">14:32</span>
+                                <span class="mt-1 px-2 py-0.5 bg-amber-100 text-amber-800 text-[10px] font-bold rounded-md">面试安排中</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div id="chat-detail-view" class="absolute inset-0 bg-[#F6F3EE] z-20 flex flex-col hidden">
+                    <div class="px-4 py-3 bg-white border-b border-neutral-200 flex items-center justify-between shrink-0">
+                        <div class="flex items-center space-x-3">
+                            <button onclick="closeChatSession()" class="p-1 text-neutral-600"><i data-lucide="chevron-left" class="w-6 h-6"></i></button>
+                            <div>
+                                <h3 id="chat-title" class="font-bold text-sm text-neutral-800">企业招聘方</h3>
+                                <div class="flex items-center gap-1.5 mt-0.5">
+                                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                                    <span class="text-[10px] text-neutral-400">当前在线</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="px-2 py-1 bg-amber-500/10 text-amber-700 text-[10px] font-bold rounded-md border border-amber-500/20" id="chat-status-pill">Interview scheduled</div>
+                    </div>
+                    <div id="chat-message-stream" class="flex-1 overflow-y-auto no-scrollbar p-4 space-y-4">
+                        <div class="flex justify-center"><span class="text-[10px] text-neutral-400 bg-neutral-200/50 px-2 py-0.5 rounded-full">系统已安全加密沟通通道</span></div>
+                    </div>
+                    <div class="p-3 bg-white border-t border-neutral-200 flex items-center space-x-2 shrink-0">
+                        <input id="chat-input-box" type="text" placeholder="发送你的答复..." class="flex-1 bg-neutral-100 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-black">
+                        <button onclick="sendMockChatMessage()" class="w-10 h-10 accent-bg rounded-xl flex items-center justify-center border border-black/10 text-black hover:opacity-90 active:scale-95 transition-all">
+                            <i data-lucide="send" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- PROFILE VIEW — ② 求职偏好移入简历页，Profile只保留统计和入口 -->
+            <div id="view-profile" class="flex-1 flex flex-col overflow-hidden px-4 hidden">
+                <div class="flex-1 overflow-y-auto no-scrollbar pb-6">
+                    <!-- Avatar card -->
+                    <div class="bg-white p-5 rounded-2xl border border-neutral-200/60 shadow-sm mt-4 text-center relative overflow-hidden">
+                        <div class="absolute top-3 right-3 text-neutral-400 cursor-pointer"><i data-lucide="edit-3" class="w-4 h-4"></i></div>
+                        <div class="w-20 h-20 bg-neutral-900 rounded-full mx-auto mb-3 flex items-center justify-center text-white font-bold text-xl ring-4 ring-[#D2FF00]/30">简历</div>
+                        <h3 class="font-bold text-lg text-neutral-800">求职者 (模拟账户)</h3>
+                        <p class="text-xs text-neutral-500 mt-0.5">全栈开发工程师 · 3年工作经验</p>
+                        <div class="inline-flex items-center gap-1.5 mt-3 px-3 py-1 bg-emerald-500/10 text-emerald-700 text-xs font-semibold rounded-full border border-emerald-500/20">
+                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> 积极寻求新机会
+                        </div>
+                    </div>
+                    <!-- Stats -->
+                    <div class="grid grid-cols-4 gap-2 my-4 text-center">
+                        <div class="bg-white p-2 rounded-xl border border-neutral-100 shadow-2xs"><div class="font-bold text-sm text-neutral-800">128</div><div class="text-[9px] text-neutral-400 mt-0.5">浏览过</div></div>
+                        <div class="bg-white p-2 rounded-xl border border-neutral-100 shadow-2xs"><div class="font-bold text-sm text-neutral-800">34</div><div class="text-[9px] text-neutral-400 mt-0.5">投递意向</div></div>
+                        <div class="bg-white p-2 rounded-xl border border-neutral-100 shadow-2xs"><div class="font-bold text-sm text-neutral-800" id="profile-match-count">2</div><div class="text-[9px] text-neutral-400 mt-0.5">成功匹配</div></div>
+                        <div class="bg-white p-2 rounded-xl border border-neutral-100 shadow-2xs"><div class="font-bold text-sm text-neutral-800 text-lime-600">1</div><div class="text-[9px] text-neutral-400 mt-0.5">收到Offer</div></div>
+                    </div>
+                    <!-- Resume entry button — opens full resume modal -->
+                    <button onclick="openResumeModal()" class="w-full bg-white border border-neutral-200 rounded-2xl p-4 flex items-center justify-between shadow-sm mb-3 hover:border-black transition-colors">
+                        <div class="flex items-center gap-3">
+                            <span class="w-10 h-10 rounded-xl bg-[#D2FF00] flex items-center justify-center shrink-0"><i data-lucide="file-text" class="w-5 h-5 text-black"></i></span>
+                            <div class="text-left">
+                                <div class="font-bold text-sm text-neutral-800">完善电子简历</div>
+                                <div class="text-xs text-neutral-500 mt-0.5">个人信息 · 求职期望 · 工作经历</div>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <span class="text-xs font-bold text-amber-600 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">65%</span>
+                            <i data-lucide="chevron-right" class="w-4 h-4 text-neutral-400"></i>
+                        </div>
+                    </button>
+                    <!-- Quick links -->
+                    <div class="bg-white rounded-2xl border border-neutral-200/60 shadow-sm overflow-hidden">
+                        <div class="flex items-center gap-3 p-4 border-b border-neutral-100 cursor-pointer hover:bg-neutral-50 transition-colors">
+                            <i data-lucide="history" class="w-4 h-4 text-neutral-500"></i>
+                            <span class="text-sm text-neutral-700 flex-1">历史浏览</span>
+                            <span class="text-xs text-neutral-400">128 个</span>
+                            <i data-lucide="chevron-right" class="w-4 h-4 text-neutral-300"></i>
+                        </div>
+                        <div class="flex items-center gap-3 p-4 border-b border-neutral-100 cursor-pointer hover:bg-neutral-50 transition-colors">
+                            <i data-lucide="calendar-check" class="w-4 h-4 text-neutral-500"></i>
+                            <span class="text-sm text-neutral-700 flex-1">已面试 / 待面试</span>
+                            <span class="text-xs font-semibold text-[#9BBF00]">2 场待定</span>
+                            <i data-lucide="chevron-right" class="w-4 h-4 text-neutral-300"></i>
+                        </div>
+                        <div class="flex items-center gap-3 p-4 cursor-pointer hover:bg-neutral-50 transition-colors">
+                            <i data-lucide="sparkles" class="w-4 h-4 text-neutral-500"></i>
+                            <span class="text-sm text-neutral-700 flex-1">AI 简历优化</span>
+                            <span class="text-xs font-bold text-[#9BBF00] bg-[#EEFF80] px-2 py-0.5 rounded-md">新功能</span>
+                            <i data-lucide="chevron-right" class="w-4 h-4 text-neutral-300"></i>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Job detail modal -->
+            <div id="job-detail-modal" class="absolute inset-x-0 bottom-0 top-12 bg-[#F6F3EE] rounded-t-[24px] z-40 flex flex-col translate-y-full transition-transform duration-300 shadow-2xl">
+                <div onclick="closeJobDetail()" class="w-full py-3 flex justify-center items-center cursor-pointer shrink-0">
+                    <div class="w-12 h-1.5 bg-neutral-300 rounded-full"></div>
+                </div>
+                <div class="flex-1 overflow-y-auto no-scrollbar px-5 pb-24 space-y-4" id="modal-detail-content"></div>
+                <div class="absolute bottom-0 inset-x-0 p-4 bg-gradient-to-t from-[#F6F3EE] via-[#F6F3EE] to-transparent shrink-0 flex space-x-3">
+                    <button onclick="closeJobDetail(); triggerSwipeAction('pass');" class="px-4 py-3 bg-white border border-neutral-200 text-neutral-700 font-semibold rounded-xl text-sm shadow-sm">拒绝不考虑</button>
+                    <button onclick="closeJobDetail(); triggerSwipeAction('interested');" class="flex-1 py-3 accent-bg text-black font-bold rounded-xl text-sm flex items-center justify-center gap-2 border border-black/10 shadow-sm">
+                        <i data-lucide="zap" class="w-4 h-4 fill-current"></i> 发出双向直投信号
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Bottom nav — ③ 顺序：Feed · Match · Saved → Chat → Profile (收藏和匹配对调) -->
+        <div class="h-16 bg-white border-t border-neutral-200/80 grid grid-cols-5 text-center shrink-0 select-none z-30">
+            <button onclick="switchTab('feed')" id="tab-feed" class="flex flex-col justify-center items-center gap-0.5 font-bold accent-text">
+                <i data-lucide="sparkles" class="w-5 h-5"></i><span class="text-[10px]">Feed</span>
+            </button>
+            <button onclick="switchTab('saved')" id="tab-saved" class="flex flex-col justify-center items-center gap-0.5 text-neutral-400 font-medium">
+                <i data-lucide="bookmark" class="w-5 h-5"></i><span class="text-[10px]">Saved</span>
+            </button>
+            <button onclick="switchTab('match')" id="tab-match" class="flex flex-col justify-center items-center gap-0.5 text-neutral-400 font-medium">
+                <i data-lucide="arrow-left-right" class="w-5 h-5"></i><span class="text-[10px]">Match</span>
+            </button>
+            <button onclick="switchTab('chat')" id="tab-chat" class="flex flex-col justify-center items-center gap-0.5 text-neutral-400 font-medium relative">
+                <i data-lucide="message-square" class="w-5 h-5"></i><span class="text-[10px]">Chat</span>
+                <span class="absolute top-2 right-5 w-2 h-2 bg-rose-500 rounded-full"></span>
+            </button>
+            <button onclick="switchTab('profile')" id="tab-profile" class="flex flex-col justify-center items-center gap-0.5 text-neutral-400 font-medium">
+                <i data-lucide="user" class="w-5 h-5"></i><span class="text-[10px]">Profile</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- ④ Resume full-screen modal (contains geo & job preferences) -->
+    <div id="resume-modal" class="absolute inset-0 sm:rounded-[40px] overflow-hidden" style="z-index:60; transform:translateY(100%); transition:transform 0.35s cubic-bezier(0.32,0.72,0,1);">
+        <div class="h-full flex flex-col bg-[#F6F3EE] overflow-hidden">
+            <!-- Resume modal header -->
+            <div class="px-5 pt-4 pb-3 bg-white border-b border-neutral-200 flex items-center gap-3 shrink-0">
+                <button onclick="closeResumeModal()" class="p-1 text-neutral-600"><i data-lucide="chevron-left" class="w-6 h-6"></i></button>
+                <h2 class="font-bold text-base text-neutral-900 flex-1">完善电子简历</h2>
+                <button class="text-xs font-bold text-[#9BBF00]">保存</button>
+            </div>
+            <div class="flex-1 overflow-y-auto no-scrollbar px-4 pb-8 space-y-4 pt-4">
+                <!-- Progress -->
+                <div class="bg-white rounded-2xl border border-neutral-200 p-4">
+                    <div class="flex justify-between items-center mb-2">
+                        <span class="text-sm font-semibold text-neutral-700">简历完整度</span>
+                        <span class="text-sm font-bold text-amber-600">65%</span>
+                    </div>
+                    <div class="w-full h-2 bg-neutral-100 rounded-full overflow-hidden">
+                        <div class="h-full bg-[#D2FF00] rounded-full" style="width:65%"></div>
+                    </div>
+                    <p class="text-xs text-neutral-500 mt-2">补充求职期望和工作经历可将匹配度提高 40%</p>
+                </div>
+
+                <!-- Section: Basic info -->
+                <div class="bg-white rounded-2xl border border-neutral-200 overflow-hidden">
+                    <div class="flex items-center justify-between px-4 py-3 border-b border-neutral-100">
+                        <div class="flex items-center gap-2"><i data-lucide="user" class="w-4 h-4 text-neutral-500"></i><span class="text-sm font-bold text-neutral-800">个人基本信息</span></div>
+                        <span class="text-xs text-emerald-600 font-semibold">已完成</span>
+                    </div>
+                    <div class="px-4 py-3 space-y-2.5">
+                        <div class="flex justify-between text-xs"><span class="text-neutral-500">姓名</span><span class="font-medium text-neutral-800">求职者（模拟）</span></div>
+                        <div class="flex justify-between text-xs"><span class="text-neutral-500">手机</span><span class="font-medium text-neutral-800">138 **** 8888</span></div>
+                        <div class="flex justify-between text-xs"><span class="text-neutral-500">邮箱</span><span class="font-medium text-neutral-800">demo@swipejob.cn</span></div>
+                    </div>
+                </div>
+
+                <!-- Section: Job preference + geo — moved here from Profile -->
+                <div class="bg-white rounded-2xl border border-neutral-200 overflow-hidden">
+                    <div class="flex items-center justify-between px-4 py-3 border-b border-neutral-100">
+                        <div class="flex items-center gap-2"><i data-lucide="sliders" class="w-4 h-4 text-neutral-500"></i><span class="text-sm font-bold text-neutral-800">求职偏好 & 地理设置</span></div>
+                        <span class="text-xs text-amber-600 font-semibold">待完善</span>
+                    </div>
+                    <div class="px-4 py-3 space-y-3">
+                        <div>
+                            <div class="flex justify-between text-xs text-neutral-600 mb-1.5"><span class="font-medium text-neutral-700">期望岗位</span></div>
+                            <div class="flex flex-wrap gap-1.5">
+                                <span class="px-2.5 py-1 bg-black text-white text-xs rounded-full">全栈开发</span>
+                                <span class="px-2.5 py-1 bg-neutral-100 text-neutral-600 text-xs rounded-full border border-neutral-200">前端工程师</span>
+                                <button class="px-2.5 py-1 bg-neutral-100 text-neutral-400 text-xs rounded-full border border-dashed border-neutral-300 flex items-center gap-1"><i data-lucide="plus" class="w-3 h-3"></i> 添加</button>
+                            </div>
+                        </div>
+                        <div class="border-t border-neutral-100 pt-2.5">
+                            <div class="flex justify-between items-center text-xs text-neutral-700 mb-1">
+                                <span class="font-medium">期望薪资</span>
+                                <span class="font-bold text-black bg-neutral-100 px-2 py-0.5 rounded-md">25K - 35K /月</span>
+                            </div>
+                        </div>
+                        <div class="border-t border-neutral-100 pt-2.5">
+                            <div class="flex justify-between items-center text-xs text-neutral-700 mb-1">
+                                <span class="font-medium">工作机制偏好</span>
+                                <span class="font-bold text-black bg-neutral-100 px-2 py-0.5 rounded-md">Hybrid</span>
+                            </div>
+                        </div>
+                        <div class="border-t border-neutral-100 pt-2.5">
+                            <div class="flex justify-between text-xs text-neutral-600 mb-1.5"><span class="font-medium text-neutral-700">理想通勤上限（单程）</span><span class="font-bold text-black" id="resume-commute-val">45 分钟</span></div>
+                            <input type="range" min="15" max="90" value="45" step="5"
+                                oninput="document.getElementById('resume-commute-val').innerText = this.value + ' 分钟'"
+                                class="w-full accent-black h-1 bg-neutral-200 rounded-lg appearance-none cursor-pointer">
+                        </div>
+                        <div class="border-t border-neutral-100 pt-2.5">
+                            <div class="flex justify-between items-center text-xs mb-1.5">
+                                <span class="font-medium text-neutral-700">居住地 / 通勤起点</span>
+                            </div>
+                            <button onclick="openAddressSheet()" class="w-full flex items-center gap-2 p-2.5 rounded-xl bg-neutral-50 border border-neutral-200 text-left hover:border-black transition-colors">
+                                <i data-lucide="map-pin" class="w-4 h-4 text-neutral-400 shrink-0"></i>
+                                <span class="text-xs font-medium text-neutral-700 flex-1" id="resume-address-label">漕河泾开发区（点击更改）</span>
+                                <i data-lucide="chevron-right" class="w-3.5 h-3.5 text-neutral-400"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Section: Education -->
+                <div class="bg-white rounded-2xl border border-neutral-200 overflow-hidden">
+                    <div class="flex items-center justify-between px-4 py-3 border-b border-neutral-100">
+                        <div class="flex items-center gap-2"><i data-lucide="graduation-cap" class="w-4 h-4 text-neutral-500"></i><span class="text-sm font-bold text-neutral-800">教育背景</span></div>
+                        <span class="text-xs text-emerald-600 font-semibold">已完成</span>
+                    </div>
+                    <div class="px-4 py-3 flex justify-between items-center text-xs">
+                        <div><div class="font-medium text-neutral-800">同济大学 · 计算机科学</div><div class="text-neutral-500 mt-0.5">本科 · 2018 - 2022</div></div>
+                    </div>
+                </div>
+
+                <!-- Section: Skills -->
+                <div class="bg-white rounded-2xl border border-neutral-200 overflow-hidden">
+                    <div class="flex items-center justify-between px-4 py-3 border-b border-neutral-100">
+                        <div class="flex items-center gap-2"><i data-lucide="code" class="w-4 h-4 text-neutral-500"></i><span class="text-sm font-bold text-neutral-800">证书 & 技能</span></div>
+                        <button class="text-xs text-[#9BBF00] font-semibold">编辑</button>
+                    </div>
+                    <div class="px-4 py-3 flex flex-wrap gap-1.5">
+                        <span class="px-2.5 py-1 bg-neutral-100 text-neutral-700 text-xs rounded-full border border-neutral-200">React</span>
+                        <span class="px-2.5 py-1 bg-neutral-100 text-neutral-700 text-xs rounded-full border border-neutral-200">Node.js</span>
+                        <span class="px-2.5 py-1 bg-neutral-100 text-neutral-700 text-xs rounded-full border border-neutral-200">TypeScript</span>
+                        <span class="px-2.5 py-1 bg-neutral-100 text-neutral-700 text-xs rounded-full border border-neutral-200">AWS</span>
+                        <button class="px-2.5 py-1 bg-neutral-50 text-neutral-400 text-xs rounded-full border border-dashed border-neutral-300 flex items-center gap-1"><i data-lucide="plus" class="w-3 h-3"></i> 添加技能</button>
+                    </div>
+                </div>
+
+                <!-- Section: Work experience -->
+                <div class="bg-white rounded-2xl border border-neutral-200 overflow-hidden">
+                    <div class="flex items-center justify-between px-4 py-3 border-b border-neutral-100">
+                        <div class="flex items-center gap-2"><i data-lucide="briefcase" class="w-4 h-4 text-neutral-500"></i><span class="text-sm font-bold text-neutral-800">工作经历</span></div>
+                        <button class="text-xs text-[#9BBF00] font-semibold">+ 添加</button>
+                    </div>
+                    <div class="px-4 py-3 text-xs">
+                        <div class="font-medium text-neutral-800">全栈开发工程师 · 某互联网公司</div>
+                        <div class="text-neutral-500 mt-0.5 mb-1.5">2022.07 - 至今 · 3 年</div>
+                        <p class="text-neutral-600 leading-relaxed">负责核心业务前后端开发与架构演进，带领 4 人小组完成用户增长平台重构...</p>
+                    </div>
+                </div>
+
+                <!-- Section: Projects -->
+                <div class="bg-white rounded-2xl border border-neutral-200 overflow-hidden">
+                    <div class="flex items-center justify-between px-4 py-3 border-b border-neutral-100">
+                        <div class="flex items-center gap-2"><i data-lucide="layers" class="w-4 h-4 text-neutral-500"></i><span class="text-sm font-bold text-neutral-800">项目经历</span></div>
+                        <button class="text-xs text-[#9BBF00] font-semibold">+ 添加</button>
+                    </div>
+                    <div class="px-4 py-3 text-xs text-neutral-500">尚未添加项目经历，补充后可提升简历竞争力</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const MOCK_JOBS = [
+            { id:"job-1", title:"高级全栈开发工程师", company:"米哈游 (miHoYo)", salary:"28K - 40K", commute:"22 分钟", location:"徐汇区 · 漕河泾", image:"https://images.unsplash.com/photo-1600132806370-bf17e65e942f?w=600&auto=format&fit=crop&q=80", tags:["游戏大厂","React/Node","Hybrid 办公","16薪","扁平管理"], desc:"负责下一代游戏社区全栈核心业务及高并发中台演进开发。", req:"1. 熟练掌握 React / Node.js 生产架构生态；\n2. 具备优秀的前端工程化治理及组件沉淀思维；\n3. 熟悉高复杂交互动效及性能指标极致调优。" },
+            { id:"job-2", title:"AI 创新场景产品经理", company:"小红书 (RED)", salary:"25K - 38K", commute:"35 分钟", location:"黄浦区 · 新天地", image:"https://images.unsplash.com/photo-1497366216548-37526070297c?w=600&auto=format&fit=crop&q=80", tags:["社交内容","大模型落地","5天工作制","年终分红","成长迅速"], desc:"探索下一代大模型在原生社区中的可交互式与生成式社交工具场景。", req:"1. 具有大模型相关 Agent 产品线 1 年以上落地实操经验；\n2. 能够独立输出高质量的交互 PRD，并具有敏锐的数据驱动闭环意识。" },
+            { id:"job-3", title:"资深前端架构师", company:"哔哩哔哩 (Bilibili)", salary:"35K - 50K", commute:"15 分钟", location:"杨浦区 · 五角场", image:"https://images.unsplash.com/photo-1542744094-3a31f103e35f?w=600&auto=format&fit=crop&q=80", tags:["视频文化","WebGL/WebCodecs","混合办公","福利食堂","六险一金"], desc:"主导核心Web播放器、视频云端处理及中后台数据可视化渲染性能攻坚。", req:"1. 对浏览器底层光栅化、渲染管线有深刻的技术领悟；\n2. 负责大型核心复杂多包（Monorepo）依赖的持续链路重构治理。" }
+        ];
+        let savedJobsList = [];
+        let activeChatSessionId = "";
+
+        document.addEventListener("DOMContentLoaded", () => {
+            const updateTime = () => {
+                const now = new Date();
+                document.getElementById('current-time').innerText = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+            };
+            updateTime(); setInterval(updateTime, 60000);
+            lucide.createIcons();
+            renderDeck();
+        });
+
+        function switchTab(targetView) {
+            ['feed','match','saved','chat','profile'].forEach(v => {
+                document.getElementById(`view-${v}`).classList.add('hidden');
+                const btn = document.getElementById(`tab-${v}`);
+                btn.classList.remove('accent-text','font-bold');
+                btn.classList.add('text-neutral-400','font-medium');
+            });
+            document.getElementById(`view-${targetView}`).classList.remove('hidden');
+            const activeBtn = document.getElementById(`tab-${targetView}`);
+            activeBtn.classList.add('accent-text','font-bold');
+            activeBtn.classList.remove('text-neutral-400','font-medium');
+            if(targetView !== 'chat') closeChatSession();
+        }
+
+        function switchMatchSubTab(sub) {
+            ['hr','active','pending'].forEach(s => {
+                document.getElementById(`match-sub-${s}`).classList.add('hidden');
+                const btn = document.getElementById(`subtab-${s}`);
+                btn.className = s === sub
+                    ? "flex-1 py-2 text-xs font-bold rounded-lg bg-white shadow-sm transition-all text-center"
+                    : "flex-1 py-2 text-xs font-medium text-neutral-600 rounded-lg transition-all text-center";
+            });
+            document.getElementById(`match-sub-${sub}`).classList.remove('hidden');
+        }
+
+        function switchFilter(type) {
+            ['nearby','industry','score'].forEach(t => {
+                const btn = document.getElementById(`filter-${t}`);
+                const panel = document.getElementById(`panel-${t}`);
+                if(t === type) {
+                    btn.className = "px-3.5 py-1.5 rounded-full text-xs font-bold bg-black text-white flex items-center gap-1 transition-all shrink-0";
+                    panel.classList.add('open');
+                } else {
+                    btn.className = "px-3.5 py-1.5 rounded-full text-xs font-medium bg-white text-neutral-600 border border-neutral-200 flex items-center gap-1 transition-all shrink-0";
+                    panel.classList.remove('open');
+                }
+            });
+        }
+
+        function toggleIndustry(btn) {
+            document.querySelectorAll('#industry-chips button').forEach(b => {
+                b.className = "px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 border border-neutral-200 transition-all";
+            });
+            btn.className = "px-2.5 py-1 rounded-full text-xs font-medium bg-black text-white border border-black transition-all";
+        }
+
+        function toggleJobType(btn) {
+            if(btn.className.includes('bg-black')) {
+                btn.className = "px-2.5 py-1 rounded-full text-xs font-medium bg-neutral-100 text-neutral-600 border border-neutral-200 transition-all";
+            } else {
+                btn.className = "px-2.5 py-1 rounded-full text-xs font-medium bg-black text-white border border-black transition-all";
+            }
+        }
+
+        function toggleSavedIndustry(btn) {
+            btn.closest('.overflow-x-auto').querySelectorAll('button').forEach(b => {
+                b.className = "px-2.5 py-1 rounded-full text-xs font-medium bg-white text-neutral-600 border border-neutral-200 transition-all shrink-0";
+            });
+            btn.className = "px-2.5 py-1 rounded-full text-xs font-medium bg-black text-white border border-black transition-all shrink-0";
+        }
+
+        function toggleSavedSort(btn) {
+            btn.closest('div').querySelectorAll('button').forEach(b => {
+                b.className = "px-2.5 py-1 rounded-full text-xs font-medium bg-white text-neutral-600 border border-neutral-200 transition-all";
+            });
+            btn.className = "px-2.5 py-1 rounded-full text-xs font-medium bg-black text-white border border-black transition-all";
+        }
+
+        function switchSavedTab(tab) {
+            const jobBtn = document.getElementById('saved-tab-job');
+            const compBtn = document.getElementById('saved-tab-company');
+            if(tab === 'job') {
+                jobBtn.className = "px-3 py-1 font-bold bg-neutral-100 rounded-md";
+                compBtn.className = "px-3 py-1 text-neutral-500 rounded-md";
+            } else {
+                compBtn.className = "px-3 py-1 font-bold bg-neutral-100 rounded-md";
+                jobBtn.className = "px-3 py-1 text-neutral-500 rounded-md";
+            }
+        }
+
+        // Address sheet
+        function openAddressSheet() {
+            document.getElementById('address-sheet').style.transform = 'translateY(0)';
+            document.getElementById('address-sheet-overlay').classList.remove('hidden');
+        }
+        function closeAddressSheet() {
+            document.getElementById('address-sheet').style.transform = 'translateY(100%)';
+            document.getElementById('address-sheet-overlay').classList.add('hidden');
+        }
+        function selectAddress(addr) {
+            document.getElementById('address-input').value = addr;
+        }
+        function confirmAddress() {
+            const addr = document.getElementById('address-input').value || '漕河泾开发区';
+            document.getElementById('selected-address-label').textContent = addr;
+            document.getElementById('resume-address-label').textContent = addr;
+            closeAddressSheet();
+        }
+
+        // Resume modal
+        function openResumeModal() {
+            const m = document.getElementById('resume-modal');
+            m.style.transform = 'translateY(0)';
+            setTimeout(() => lucide.createIcons(), 50);
+        }
+        function closeResumeModal() {
+            document.getElementById('resume-modal').style.transform = 'translateY(100%)';
+        }
+
+        // Deck rendering
+        function renderDeck() {
+            const deck = document.getElementById('deck');
+            deck.querySelectorAll('.swipe-card').forEach(c => c.remove());
+            if(MOCK_JOBS.length === 0) {
+                document.getElementById('empty-deck-state').classList.remove('hidden');
+                return;
+            }
+            document.getElementById('empty-deck-state').classList.add('hidden');
+            MOCK_JOBS.forEach((job, index) => {
+                const card = document.createElement('div');
+                card.className = "swipe-card bg-white rounded-2xl border border-neutral-200/60 shadow-md overflow-hidden flex flex-col";
+                card.id = `card-${job.id}`;
+                card.style.zIndex = MOCK_JOBS.length - index;
+                if(index > 0) {
+                    card.style.transform = `scale(${1 - index * 0.04}) translateY(${index * 12}px)`;
+                    card.style.opacity = 1 - index * 0.2;
+                }
+                card.innerHTML = `
+                    <div class="flash-overlay pass-overlay bg-rose-500/20"></div>
+                    <div class="flash-overlay interested-overlay bg-[#D2FF00]/30"></div>
+                    <div class="flash-overlay save-overlay bg-amber-500/20"></div>
+                    <div class="h-[40%] w-full relative bg-neutral-900 overflow-hidden shrink-0">
+                        <img class="w-full h-full object-cover opacity-90 select-none" src="${job.image}" draggable="false">
+                        <div class="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent"></div>
+                        <div class="absolute bottom-3 left-4 right-4 flex justify-between items-center">
+                            <span class="text-white text-xs font-semibold bg-black/40 backdrop-blur-xs px-2.5 py-1 rounded-md border border-white/10">${job.company}</span>
+                            <span class="accent-bg text-black text-[11px] font-bold px-2 py-0.5 rounded-sm flex items-center gap-0.5">
+                                <i data-lucide="zap" class="w-2.5 h-2.5 fill-current"></i> 90%+ 匹配
+                            </span>
+                        </div>
+                    </div>
+                    <div class="flex-1 p-4 flex flex-col justify-between overflow-hidden" onclick="handleCardClick(event,'${job.id}')">
+                        <div>
+                            <div class="flex justify-between items-start gap-1">
+                                <h3 class="text-lg font-bold text-neutral-900 leading-snug truncate max-w-[70%]">${job.title}</h3>
+                                <span class="text-base font-extrabold text-neutral-900 tracking-tight shrink-0">${job.salary}</span>
+                            </div>
+                            <div class="flex items-center space-x-3 text-xs text-neutral-600 mt-1 font-medium">
+                                <span class="flex items-center text-black font-semibold bg-[#D2FF00]/20 px-1.5 py-0.5 rounded-sm">
+                                    <i data-lucide="subway" class="w-3 h-3 mr-0.5"></i> 地铁直达 ${job.commute}
+                                </span>
+                                <span class="flex items-center"><i data-lucide="map-pin" class="w-3 h-3 mr-0.5"></i>${job.location}</span>
+                            </div>
+                        </div>
+                        <div class="flex flex-wrap gap-1.5 my-2 overflow-hidden max-h-[72px]">
+                            ${job.tags.map(t=>`<span class="px-2 py-1 bg-neutral-100 text-neutral-600 text-[11px] font-medium rounded-md border border-neutral-200/30">${t}</span>`).join('')}
+                        </div>
+                        <p class="text-xs text-neutral-500 line-clamp-2 bg-neutral-50 p-2 rounded-lg border border-neutral-100">${job.desc}</p>
+                    </div>`;
+                deck.appendChild(card);
+                setupSwipeGesture(card);
+            });
+            lucide.createIcons();
+        }
+
+        function setupSwipeGesture(card) {
+            let startX=0,startY=0,moveX=0,moveY=0,isDragging=false;
+            const onStart = (e) => {
+                isDragging=true;
+                const c = e.clientX||e.touches[0].clientX;
+                const cy = e.clientY||e.touches[0].clientY;
+                startX=c; startY=cy;
+                card.style.transition='none';
+            };
+            const onMove = (e) => {
+                if(!isDragging) return;
+                const c = e.clientX||(e.touches&&e.touches[0].clientX);
+                const cy = e.clientY||(e.touches&&e.touches[0].clientY);
+                moveX=c-startX; moveY=cy-startY;
+                card.style.transform=`translate(${moveX}px,${moveY}px) rotate(${moveX/15}deg)`;
+                const po=card.querySelector('.pass-overlay'),io=card.querySelector('.interested-overlay'),so=card.querySelector('.save-overlay');
+                if(moveY<-40&&Math.abs(moveX)<Math.abs(moveY)){so.style.opacity=Math.min(Math.abs(moveY)/120,1);po.style.opacity=0;io.style.opacity=0;}
+                else if(moveX>0){io.style.opacity=Math.min(moveX/120,1);po.style.opacity=0;so.style.opacity=0;}
+                else{po.style.opacity=Math.min(Math.abs(moveX)/120,1);io.style.opacity=0;so.style.opacity=0;}
+            };
+            const onEnd = () => {
+                if(!isDragging) return;
+                isDragging=false;
+                card.style.transition='transform 0.2s cubic-bezier(0.175,0.885,0.32,1.275),opacity 0.2s';
+                const th=110;
+                if(moveY<-th&&Math.abs(moveX)<Math.abs(moveY)) executeSwipeAction(card,'save');
+                else if(moveX>th) executeSwipeAction(card,'interested');
+                else if(moveX<-th) executeSwipeAction(card,'pass');
+                else { card.style.transform='translate(0,0) rotate(0deg)'; card.querySelectorAll('.flash-overlay').forEach(o=>o.style.opacity=0); }
+                moveX=0; moveY=0;
+            };
+            card.addEventListener('mousedown',onStart);
+            document.addEventListener('mousemove',onMove);
+            document.addEventListener('mouseup',onEnd);
+            card.addEventListener('touchstart',onStart,{passive:true});
+            card.addEventListener('touchmove',onMove,{passive:true});
+            card.addEventListener('touchend',onEnd);
+        }
+
+        function executeSwipeAction(card,action) {
+            const currentJob=MOCK_JOBS[0];
+            if(!currentJob) return;
+            if(action==='interested'){card.style.transform='translate(400px,50px) rotate(30deg)';card.style.opacity='0';setTimeout(()=>{if(currentJob.id==='job-1'||Math.random()>0.75)triggerMatchSuccessAnimation();},200);}
+            else if(action==='pass'){card.style.transform='translate(-400px,50px) rotate(-30deg)';card.style.opacity='0';}
+            else if(action==='save'){card.style.transform='translate(0,-500px)';card.style.opacity='0';pushToSavedList(currentJob);}
+            setTimeout(()=>{card.remove();MOCK_JOBS.shift();renderDeck();},200);
+        }
+
+        function triggerSwipeAction(action) {
+            const topCard=document.querySelector('.swipe-card:first-child');
+            if(!topCard) return;
+            topCard.style.transition='transform 0.3s cubic-bezier(0.175,0.885,0.32,1.275),opacity 0.3s';
+            executeSwipeAction(topCard,action);
+        }
+
+        function handleCardClick(event,jobId) {
+            const targetJob=[...MOCK_JOBS].find(j=>j.id===jobId);
+            if(!targetJob) return;
+            document.getElementById('modal-detail-content').innerHTML=`
+                <div class="h-48 w-full rounded-2xl overflow-hidden shadow-inner my-2"><img class="w-full h-full object-cover" src="${targetJob.image}"></div>
+                <div><h2 class="text-2xl font-extrabold text-neutral-900">${targetJob.title}</h2><div class="text-xl font-black text-neutral-800 mt-1">${targetJob.salary}</div><div class="text-xs text-neutral-500 mt-1 font-medium flex gap-3"><span>公司: <b>${targetJob.company}</b></span><span>地点: <b>${targetJob.location}</b></span></div></div>
+                <hr class="border-neutral-200">
+                <div><h4 class="font-bold text-xs text-neutral-400 uppercase tracking-wider mb-2">职位核心内容</h4><p class="text-sm text-neutral-700 leading-relaxed whitespace-pre-line">${targetJob.desc}</p></div>
+                <div><h4 class="font-bold text-xs text-neutral-400 uppercase tracking-wider mb-2">任职要求</h4><p class="text-sm text-neutral-700 leading-relaxed whitespace-pre-line">${targetJob.req}</p></div>
+                <div><h4 class="font-bold text-xs text-neutral-400 uppercase tracking-wider mb-2">福利与文化</h4><div class="flex flex-wrap gap-2 pt-1">${targetJob.tags.map(t=>`<span class="px-2.5 py-1 bg-white border border-neutral-300/60 rounded-md text-xs font-medium text-neutral-700 shadow-2xs">${t}</span>`).join('')}</div></div>`;
+            document.getElementById('job-detail-modal').classList.remove('translate-y-full');
+        }
+
+        function closeJobDetail() { document.getElementById('job-detail-modal').classList.add('translate-y-full'); }
+
+        function pushToSavedList(job) {
+            if(savedJobsList.some(j=>j.id===job.id)) return;
+            savedJobsList.push(job);
+            document.getElementById('saved-empty').classList.add('hidden');
+            const container=document.getElementById('saved-list-container');
+            const row=document.createElement('div');
+            row.className="bg-white p-4 rounded-2xl border border-neutral-100 shadow-sm flex justify-between items-center";
+            row.id=`saved-item-${job.id}`;
+            row.innerHTML=`
+                <div>
+                    <h4 class="font-bold text-sm text-neutral-800">${job.title}</h4>
+                    <p class="text-xs text-neutral-500 mt-0.5">${job.company} · ${job.location}</p>
+                    <span class="inline-block mt-2 px-2 py-0.5 bg-neutral-100 text-neutral-600 text-[10px] rounded font-medium">单程通勤: ${job.commute}</span>
+                </div>
+                <button onclick="applyFromSaved('${job.id}')" class="px-3 py-1.5 accent-bg text-black text-xs font-bold rounded-lg border border-black/10 shadow-xs">发送投递信号</button>`;
+            container.appendChild(row);
+        }
+
+        function applyFromSaved(jobId) {
+            document.getElementById(`saved-item-${jobId}`).remove();
+            savedJobsList=savedJobsList.filter(j=>j.id!==jobId);
+            triggerMatchSuccessAnimation();
+        }
+
+        function revealBlindHR(btn) {
+            const card=btn.closest('.bg-white');
+            btn.innerHTML=`<i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i> 正在解密...`;
+            lucide.createIcons();
+            setTimeout(()=>{
+                card.querySelector('.blind-avatar-placeholder').classList.add('hidden');
+                card.querySelector('.blind-avatar').classList.remove('hidden');
+                card.querySelector('.blind-name').innerText="张丽敏 (Moka 团队负责人)";
+                btn.className="flex-1 py-2 bg-emerald-100 text-emerald-800 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 border border-emerald-200";
+                btn.innerHTML=`<i data-lucide="unlock" class="w-3.5 h-3.5"></i> 已全面解锁`;
+                lucide.createIcons();
+            },800);
+        }
+
+        function triggerDirectMatch() { triggerMatchSuccessAnimation(); }
+
+        function triggerMatchSuccessAnimation() {
+            document.getElementById('match-popup').classList.remove('hidden');
+            document.getElementById('profile-match-count').innerText="3";
+        }
+
+        function closeMatchPopup() { document.getElementById('match-popup').classList.add('hidden'); }
+
+        function goToChatFromMatch() { closeMatchPopup(); switchTab('chat'); openChatSession('米哈游-招聘组'); }
+
+        const MOCK_CHAT_HISTORIES = {
+            '米哈游-招聘组':{ title:"米哈游 · 招聘专员", status:"Interview scheduled", messages:[{sender:'hr',time:'14:30',text:'您好！我们技术组评估了您在 GitHub 的跨平台架构项目，感觉与我们的岗位高度贴合。'},{sender:'hr',time:'14:31',text:'请问这周二方便约一轮电话初试吗？大约耗时 20 分钟。'}]},
+            '字节跳动HR-Line':{ title:"字节跳动 · 资深商业化 PM", status:"Waiting feedback", messages:[{sender:'candidate',time:'昨天',text:'您好，我已完成第二轮场景策略面，请问大概什么时候会有下一阶段结果更新呢？'},{sender:'hr',time:'昨天',text:'业务leader正在高密集面评中，预计明天下午前我会同步最新状态给您！'}]}
+        };
+
+        function openChatSession(sessionId) {
+            activeChatSessionId=sessionId;
+            const chatData=MOCK_CHAT_HISTORIES[sessionId];
+            if(!chatData) return;
+            document.getElementById('chat-title').innerText=chatData.title;
+            document.getElementById('chat-status-pill').innerText=chatData.status;
+            const stream=document.getElementById('chat-message-stream');
+            stream.innerHTML=`<div class="flex justify-center"><span class="text-[10px] text-neutral-400 bg-neutral-200/50 px-2 py-0.5 rounded-full">已开启匿名隐私通道</span></div>`;
+            chatData.messages.forEach(msg=>{
+                const row=document.createElement('div');
+                if(msg.sender==='candidate'){
+                    row.className="flex justify-end items-end space-x-2";
+                    row.innerHTML=`<div class="flex flex-col items-end max-w-[75%]"><div class="bg-black text-white text-xs p-3 rounded-2xl rounded-br-none shadow-xs leading-relaxed">${msg.text}</div><span class="text-[9px] text-neutral-400 mt-1">${msg.time}</span></div>`;
+                } else {
+                    row.className="flex justify-start items-end space-x-2";
+                    row.innerHTML=`<div class="w-8 h-8 rounded-xl bg-neutral-800 text-white flex items-center justify-center font-mono text-[10px] shrink-0">HR</div><div class="flex flex-col items-start max-w-[75%]"><div class="bg-white text-neutral-800 text-xs p-3 rounded-2xl rounded-bl-none shadow-xs border border-neutral-100 leading-relaxed">${msg.text}</div><span class="text-[9px] text-neutral-400 mt-1">${msg.time}</span></div>`;
+                }
+                stream.appendChild(row);
+            });
+            document.getElementById('chat-detail-view').classList.remove('hidden');
+            stream.scrollTop=stream.scrollHeight;
+        }
+
+        function closeChatSession() { document.getElementById('chat-detail-view').classList.add('hidden'); activeChatSessionId=""; }
+
+        function sendMockChatMessage() {
+            const input=document.getElementById('chat-input-box');
+            const text=input.value.trim();
+            if(!text||!activeChatSessionId) return;
+            MOCK_CHAT_HISTORIES[activeChatSessionId].messages.push({sender:'candidate',time:'刚刚',text});
+            openChatSession(activeChatSessionId);
+            input.value="";
+            setTimeout(()=>{ if(activeChatSessionId){ MOCK_CHAT_HISTORIES[activeChatSessionId].messages.push({sender:'hr',time:'刚刚',text:'收到您的答复！我立刻帮您在内部系统录入确认安排。'}); openChatSession(activeChatSessionId); }},1000);
+        }
+    </script>
+</body>
+</html>
